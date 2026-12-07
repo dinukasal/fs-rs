@@ -1,0 +1,404 @@
+//! 2D heads-up display, menus and overlays drawn on top of the 3D scene.
+
+use macroquad::prelude::*;
+
+use crate::aircraft::{AircraftKind, AircraftSpec};
+use crate::camera::CameraMode;
+use crate::physics::{Body, Controls};
+
+const HUD_WHITE: Color = Color::new(0.95, 0.97, 1.0, 1.0);
+const HUD_DIM: Color = Color::new(0.72, 0.78, 0.84, 0.85);
+const HUD_GREEN: Color = Color::new(0.45, 1.0, 0.55, 1.0);
+const HUD_RED: Color = Color::new(1.0, 0.30, 0.25, 1.0);
+const HUD_AMBER: Color = Color::new(1.0, 0.75, 0.2, 1.0);
+const PANEL: Color = Color::new(0.02, 0.04, 0.07, 0.55);
+
+fn text_shadow(txt: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text(txt, x + 1.5, y + 1.5, size, Color::new(0.0, 0.0, 0.0, 0.55));
+    draw_text(txt, x, y, size, color);
+}
+
+fn text_centered(txt: &str, cx: f32, y: f32, size: f32, color: Color) {
+    let w = measure_text(txt, None, size as u16, 1.0).width;
+    text_shadow(txt, cx - w * 0.5, y, size, color);
+}
+
+fn panel(x: f32, y: f32, w: f32, h: f32, border: Color) {
+    draw_rectangle(x, y, w, h, PANEL);
+    draw_rectangle_lines(x, y, w, h, 1.5, border);
+}
+
+pub struct HudState<'a> {
+    pub body: &'a Body,
+    pub spec: &'a AircraftSpec,
+    pub controls: &'a Controls,
+    pub throttle: f32,
+    pub stalled: bool,
+    pub on_ground: bool,
+    pub camera: CameraMode,
+    pub time: f32,
+}
+
+pub fn draw_flight_hud(s: &HudState) {
+    let (w, h) = (screen_width(), screen_height());
+    let (cx, cy) = (w * 0.5, h * 0.5);
+    let accent = s.spec.accent;
+    let speed_kt = s.body.speed_kt();
+    let alt_ft = s.body.altitude_ft();
+    let vs_fpm = s.body.vertical_speed() * 196.85;
+
+    // ---- title / throttle ----
+    text_shadow(s.spec.name, 26.0, 40.0, 22.0, HUD_WHITE);
+    text_shadow(s.spec.class, 26.0, 60.0, 13.0, HUD_DIM);
+    text_shadow("POWER", 26.0, 88.0, 12.0, HUD_DIM);
+    draw_rectangle(26.0, 96.0, 170.0, 10.0, Color::new(0.0, 0.0, 0.0, 0.4));
+    draw_rectangle(26.0, 96.0, 170.0 * s.throttle.clamp(0.0, 1.0), 10.0, accent);
+    text_shadow(
+        &format!("{:.0}%", s.throttle * 100.0),
+        202.0,
+        106.0,
+        12.0,
+        HUD_DIM,
+    );
+
+    // ---- heading ----
+    text_centered(&format!("{:03.0}°", s.body.heading_deg()), cx, 44.0, 26.0, HUD_WHITE);
+    text_centered("HDG", cx, 60.0, 11.0, HUD_DIM);
+
+    // ---- attitude indicator ----
+    draw_attitude(s.body, cx, cy);
+
+    // ---- speed / altitude panels ----
+    let bw = 168.0;
+    let bh = 92.0;
+    let by = h - bh - 26.0;
+    panel(26.0, by, bw, bh, Color::new(1.0, 1.0, 1.0, 0.18));
+    text_shadow("AIRSPEED", 38.0, by + 22.0, 12.0, HUD_DIM);
+    text_shadow(&format!("{speed_kt:>3.0}"), 38.0, by + 62.0, 42.0, HUD_WHITE);
+    text_shadow("KT", 132.0, by + 62.0, 14.0, HUD_DIM);
+    text_shadow(
+        &format!("{:.0} m/s", s.body.speed()),
+        38.0,
+        by + 82.0,
+        12.0,
+        HUD_DIM,
+    );
+
+    panel(w - bw - 26.0, by, bw, bh, Color::new(1.0, 1.0, 1.0, 0.18));
+    text_shadow("ALTITUDE", w - bw - 14.0, by + 22.0, 12.0, HUD_DIM);
+    let alt_txt = format!("{alt_ft:>5.0}");
+    let alt_w = measure_text(&alt_txt, None, 40, 1.0).width;
+    text_shadow(&alt_txt, w - 26.0 - 30.0 - alt_w, by + 62.0, 40.0, HUD_WHITE);
+    text_shadow("FT", w - 68.0, by + 62.0, 14.0, HUD_DIM);
+    let vs_color = if vs_fpm > 80.0 {
+        HUD_GREEN
+    } else if vs_fpm < -800.0 {
+        HUD_AMBER
+    } else {
+        HUD_DIM
+    };
+    text_shadow(
+        &format!("V/S {vs_fpm:+.0} fpm"),
+        w - bw - 14.0,
+        by + 82.0,
+        12.0,
+        vs_color,
+    );
+
+    // ---- status strip ----
+    let gnd = if s.on_ground { "GND" } else { "AIR" };
+    text_centered(
+        &format!("CAM {}   ·   {}   ·   {}", s.camera.label(), gnd, s.spec.kind_label()),
+        cx,
+        h - 40.0,
+        14.0,
+        HUD_DIM,
+    );
+
+    // ---- warnings ----
+    let blink = (s.time * 3.0) as i32 % 2 == 0;
+    if s.stalled && blink {
+        text_centered("STALL", cx, cy - 130.0, 40.0, HUD_RED);
+        text_centered("LOWER THE NOSE · ADD POWER", cx, cy - 96.0, 15.0, HUD_RED);
+    }
+    if s.on_ground && s.spec.rotate_speed > 0.0 && speed_kt < s.spec.rotate_speed * 1.943 {
+        text_centered(
+            &format!("ROTATE AT {:.0} KT", s.spec.rotate_speed * 1.943),
+            cx,
+            cy + 150.0,
+            14.0,
+            HUD_AMBER,
+        );
+    }
+    if s.on_ground && s.spec.rotate_speed == 0.0 {
+        text_centered("PULL COLLECTIVE TO LIFT OFF", cx, cy + 150.0, 14.0, HUD_AMBER);
+    }
+
+    // ---- brake indicator ----
+    if s.controls.brake && s.on_ground {
+        text_shadow("BRAKES", w - 110.0, h - 150.0, 14.0, HUD_AMBER);
+    }
+}
+
+fn draw_attitude(body: &Body, cx: f32, cy: f32) {
+    let pitch_deg = body.pitch().to_degrees();
+    let bank = body.bank();
+    let ppd = 7.0f32;
+    let range = 130.0f32;
+
+    // horizon + pitch ladder
+    for deg in (-90i32..=90).step_by(10) {
+        let offset = (pitch_deg - deg as f32) * ppd;
+        if offset.abs() > range {
+            continue;
+        }
+        let half = if deg == 0 { 120.0 } else { 62.0 };
+        let dir = vec2(bank.cos(), -bank.sin());
+        let center = vec2(cx, cy + offset);
+        let p1 = center - dir * half;
+        let p2 = center + dir * half;
+        let color = if deg == 0 {
+            Color::new(0.9, 0.95, 1.0, 0.9)
+        } else {
+            Color::new(0.85, 0.9, 0.95, 0.55)
+        };
+        draw_line(p1.x, p1.y, p2.x, p2.y, 2.0, color);
+        if deg != 0 {
+            // small end ticks
+            let tick = vec2(-dir.y, dir.x) * 5.0;
+            draw_line(p1.x, p1.y, p1.x + tick.x, p1.y + tick.y, 2.0, color);
+            draw_line(p2.x, p2.y, p2.x + tick.x, p2.y + tick.y, 2.0, color);
+            if deg % 20 == 0 {
+                let label = format!("{}", deg.abs());
+                let lw = measure_text(&label, None, 12, 1.0).width;
+                draw_text(&label, p2.x + 6.0, p2.y + 4.0, 12.0, color);
+                draw_text(&label, p1.x - 6.0 - lw, p1.y + 4.0, 12.0, color);
+            }
+        }
+    }
+
+    // boresight
+    draw_line(cx - 58.0, cy, cx - 22.0, cy, 2.5, HUD_WHITE);
+    draw_line(cx + 22.0, cy, cx + 58.0, cy, 2.5, HUD_WHITE);
+    draw_circle(cx, cy, 3.0, HUD_WHITE);
+
+    // bank arc
+    let r = 148.0;
+    let arc_color = Color::new(1.0, 1.0, 1.0, 0.35);
+    let steps = 28;
+    let span = 70f32.to_radians();
+    for i in 0..steps {
+        let a0 = -std::f32::consts::FRAC_PI_2 - span
+            + 2.0 * span * i as f32 / steps as f32;
+        let a1 = -std::f32::consts::FRAC_PI_2 - span
+            + 2.0 * span * (i + 1) as f32 / steps as f32;
+        draw_line(
+            cx + r * a0.cos(),
+            cy + r * a0.sin(),
+            cx + r * a1.cos(),
+            cy + r * a1.sin(),
+            1.5,
+            arc_color,
+        );
+    }
+    for tick in [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60] {
+        let a = -std::f32::consts::FRAC_PI_2 + (tick as f32).to_radians();
+        let len = if tick == 0 { 12.0 } else if tick % 30 == 0 { 9.0 } else { 6.0 };
+        draw_line(
+            cx + r * a.cos(),
+            cy + r * a.sin(),
+            cx + (r + len) * a.cos(),
+            cy + (r + len) * a.sin(),
+            2.0,
+            Color::new(1.0, 1.0, 1.0, 0.6),
+        );
+    }
+    // bank marker
+    let a = -std::f32::consts::FRAC_PI_2 + bank;
+    let tip = vec2(cx + (r - 12.0) * a.cos(), cy + (r - 12.0) * a.sin());
+    let b1 = vec2(cx + (r - 24.0) * a.cos() + 5.0 * a.sin(), cy + (r - 24.0) * a.sin() - 5.0 * a.cos());
+    let b2 = vec2(cx + (r - 24.0) * a.cos() - 5.0 * a.sin(), cy + (r - 24.0) * a.sin() + 5.0 * a.cos());
+    draw_triangle(tip, b1, b2, HUD_AMBER);
+}
+
+pub fn draw_menu(selected: AircraftKind, time: f32) {
+    let (w, h) = (screen_width(), screen_height());
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.01, 0.02, 0.04, 0.45));
+
+    text_centered("SUBQ FLIGHT", w * 0.5, 100.0, 56.0, HUD_WHITE);
+    text_centered("RUST FLIGHT SIMULATOR", w * 0.5, 128.0, 17.0, HUD_DIM);
+    draw_rectangle(
+        w * 0.5 - 120.0,
+        144.0,
+        240.0,
+        3.0,
+        selected.spec().accent,
+    );
+
+    let card_w = 292.0;
+    let card_h = 224.0;
+    let gap = 26.0;
+    let total = 3.0 * card_w + 2.0 * gap;
+    let x0 = (w - total) * 0.5;
+    let y0 = h * 0.30;
+
+    for (i, kind) in AircraftKind::ALL.iter().enumerate() {
+        let spec = kind.spec();
+        let x = x0 + i as f32 * (card_w + gap);
+        let sel = *kind == selected;
+        let accent = spec.accent;
+        draw_rectangle(
+            x,
+            y0,
+            card_w,
+            card_h,
+            if sel {
+                Color::new(0.05, 0.07, 0.10, 0.92)
+            } else {
+                Color::new(0.02, 0.03, 0.05, 0.70)
+            },
+        );
+        draw_rectangle_lines(
+            x,
+            y0,
+            card_w,
+            card_h,
+            if sel { 2.5 } else { 1.0 },
+            if sel {
+                accent
+            } else {
+                Color::new(1.0, 1.0, 1.0, 0.18)
+            },
+        );
+        if sel {
+            draw_rectangle(x, y0, card_w, 4.0, accent);
+        }
+        text_shadow(
+            &format!("{}", i + 1),
+            x + 18.0,
+            y0 + 32.0,
+            20.0,
+            if sel { accent } else { HUD_DIM },
+        );
+        text_shadow(spec.name, x + 18.0, y0 + 66.0, 21.0, HUD_WHITE);
+        text_shadow(spec.class, x + 18.0, y0 + 88.0, 14.0, HUD_DIM);
+
+        let mass = spec.dynamics.mass();
+        let mass_str = if mass >= 10000.0 {
+            format!("{:.1} t", mass / 1000.0)
+        } else {
+            format!("{mass:.0} kg")
+        };
+        let rows = [
+            ("CRUISE", format!("{:.0} kt", spec.cruise_kt)),
+            ("MASS", mass_str),
+            ("CEILING", format!("{:.0} ft", spec.ceiling_ft)),
+        ];
+        for (r, (label, val)) in rows.iter().enumerate() {
+            let yy = y0 + 120.0 + r as f32 * 24.0;
+            text_shadow(label, x + 18.0, yy, 13.0, HUD_DIM);
+            let vw = measure_text(val, None, 13, 1.0).width;
+            text_shadow(val, x + card_w - 18.0 - vw, yy, 13.0, HUD_WHITE);
+        }
+        if sel {
+            let pulse = (time * 2.5).sin() * 0.25 + 0.75;
+            text_centered(
+                "PRESS ENTER TO FLY",
+                x + card_w * 0.5,
+                y0 + card_h - 20.0,
+                14.0,
+                Color::new(accent.r, accent.g, accent.b, pulse),
+            );
+        }
+    }
+
+    text_centered(
+        selected.spec().description,
+        w * 0.5,
+        y0 + card_h + 48.0,
+        17.0,
+        HUD_DIM,
+    );
+    text_centered(
+        "W/↑ nose up · S/↓ nose down · A/D roll · Q/E rudder · SHIFT/CTRL throttle · SPACE brakes",
+        w * 0.5,
+        h - 74.0,
+        14.0,
+        HUD_DIM,
+    );
+    text_centered(
+        "↑/↓ select aircraft · 1-3 quick pick · ENTER fly · ESC quit",
+        w * 0.5,
+        h - 46.0,
+        16.0,
+        HUD_WHITE,
+    );
+}
+
+pub fn draw_crash(reason: &str) {
+    let (w, h) = (screen_width(), screen_height());
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.25, 0.0, 0.0, 0.30));
+    text_centered("AIRCRAFT DESTROYED", w * 0.5, h * 0.42, 46.0, HUD_RED);
+    text_centered(reason, w * 0.5, h * 0.42 + 38.0, 20.0, HUD_WHITE);
+    text_centered(
+        "R  respawn        ESC  main menu",
+        w * 0.5,
+        h * 0.42 + 84.0,
+        18.0,
+        HUD_DIM,
+    );
+}
+
+pub fn draw_pause() {
+    let (w, h) = (screen_width(), screen_height());
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.35));
+    text_centered("PAUSED", w * 0.5, h * 0.45, 44.0, HUD_WHITE);
+    text_centered(
+        "P  resume        ESC  main menu",
+        w * 0.5,
+        h * 0.45 + 40.0,
+        18.0,
+        HUD_DIM,
+    );
+}
+
+pub fn draw_help(kind: AircraftKind) {
+    let h = screen_height();
+    let heli = matches!(kind.spec().dynamics, crate::physics::Dynamics::Helicopter(_));
+    let lines: [(&str, &str); 9] = if heli {
+        [
+            ("W / ↑", "cyclic back (nose up)"),
+            ("S / ↓", "cyclic forward (nose down)"),
+            ("A / D", "cyclic left / right"),
+            ("Q / E", "pedals (yaw left / right)"),
+            ("SHIFT / CTRL", "collective up / down"),
+            ("SPACE", "wheel brakes"),
+            ("C", "camera mode"),
+            ("M", "mute audio"),
+            ("P / R / ESC", "pause / reset / menu"),
+        ]
+    } else {
+        [
+            ("W / ↑", "pitch up (pull)"),
+            ("S / ↓", "pitch down (push)"),
+            ("A / ← → / D", "roll left / right"),
+            ("Q / E", "rudder left / right"),
+            ("SHIFT / CTRL", "throttle up / down"),
+            ("SPACE", "wheel brakes"),
+            ("C", "camera mode"),
+            ("M", "mute audio"),
+            ("P / R / ESC", "pause / reset / menu"),
+        ]
+    };
+    let pw = 380.0;
+    let ph = 40.0 + lines.len() as f32 * 26.0;
+    let px = 26.0;
+    let py = h * 0.5 - ph * 0.5;
+    panel(px, py, pw, ph, Color::new(1.0, 1.0, 1.0, 0.18));
+    text_shadow("CONTROLS", px + 18.0, py + 26.0, 16.0, HUD_WHITE);
+    for (i, (key, action)) in lines.iter().enumerate() {
+        let yy = py + 52.0 + i as f32 * 26.0;
+        text_shadow(key, px + 18.0, yy, 14.0, HUD_AMBER);
+        text_shadow(action, px + 150.0, yy, 14.0, HUD_DIM);
+    }
+}
