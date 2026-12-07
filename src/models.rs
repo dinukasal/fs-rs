@@ -16,6 +16,31 @@ pub struct AircraftModel {
     pub prop_offset: Vec3,
     pub rotor_offset: Vec3,
     pub tail_rotor_offset: Vec3,
+    pub lights: Vec<NavLight>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blink {
+    Steady,
+    Beacon,
+    Strobe,
+}
+
+/// A small emissive light on the airframe.
+pub struct NavLight {
+    pub offset: Vec3,
+    pub color: Color,
+    pub blink: Blink,
+    pub size: f32,
+}
+
+fn nav(offset: Vec3, color: Color, blink: Blink, size: f32) -> NavLight {
+    NavLight {
+        offset,
+        color,
+        blink,
+        size,
+    }
 }
 
 pub fn build(kind: AircraftKind) -> AircraftModel {
@@ -38,10 +63,26 @@ pub fn draw(
     prop_angle: f32,
     rotor_angle: f32,
     hide_body: bool,
+    time: f32,
 ) {
     let transform = Mat4::from_translation(body.pos) * Mat4::from_quat(body.orient);
     if !hide_body {
         draw_mesh_at(&model.body, transform);
+    }
+    // Navigation lights, anti-collision beacon and strobes.
+    for light in &model.lights {
+        let on = match light.blink {
+            Blink::Steady => true,
+            Blink::Beacon => {
+                let phase = (time * 1.1).fract();
+                phase < 0.08 || (0.16..0.24).contains(&phase)
+            }
+            Blink::Strobe => (time * 1.3).fract() < 0.035,
+        };
+        if on {
+            let pos = body.pos + body.orient * light.offset;
+            draw_sphere(pos, light.size, None, light.color);
+        }
     }
     draw_part(
         &model.propeller,
@@ -148,6 +189,13 @@ fn build_cessna() -> AircraftModel {
         prop_offset: vec3(0.0, 0.05, -3.55),
         rotor_offset: Vec3::ZERO,
         tail_rotor_offset: Vec3::ZERO,
+        lights: vec![
+            nav(vec3(-5.45, 0.95, 0.2), Color::new(1.0, 0.12, 0.08, 1.0), Blink::Steady, 0.16),
+            nav(vec3(5.45, 0.95, 0.2), Color::new(0.10, 1.0, 0.22, 1.0), Blink::Steady, 0.16),
+            nav(vec3(0.0, 0.9, 3.95), Color::new(0.95, 0.95, 0.90, 1.0), Blink::Steady, 0.14),
+            nav(vec3(0.0, 1.48, 3.3), Color::new(1.0, 0.10, 0.05, 1.0), Blink::Beacon, 0.15),
+            nav(vec3(0.0, -0.12, -3.5), Color::new(1.0, 0.95, 0.72, 1.0), Blink::Steady, 0.13),
+        ],
     }
 }
 
@@ -243,6 +291,15 @@ fn build_boeing() -> AircraftModel {
         prop_offset: Vec3::ZERO,
         rotor_offset: Vec3::ZERO,
         tail_rotor_offset: Vec3::ZERO,
+        lights: vec![
+            nav(vec3(-17.6, 0.8, 6.2), Color::new(1.0, 0.12, 0.08, 1.0), Blink::Steady, 0.42),
+            nav(vec3(17.6, 0.8, 6.2), Color::new(0.10, 1.0, 0.22, 1.0), Blink::Steady, 0.42),
+            nav(vec3(0.0, 6.35, 20.9), Color::new(0.95, 0.95, 0.90, 1.0), Blink::Steady, 0.35),
+            nav(vec3(0.0, 6.6, 19.6), Color::new(1.0, 0.10, 0.05, 1.0), Blink::Beacon, 0.38),
+            nav(vec3(-17.6, 0.9, 6.5), Color::new(0.95, 0.95, 1.0, 1.0), Blink::Strobe, 0.34),
+            nav(vec3(17.6, 0.9, 6.5), Color::new(0.95, 0.95, 1.0, 1.0), Blink::Strobe, 0.34),
+            nav(vec3(0.0, -1.2, -18.5), Color::new(1.0, 0.95, 0.72, 1.0), Blink::Steady, 0.30),
+        ],
     }
 }
 
@@ -336,5 +393,11 @@ fn build_helicopter() -> AircraftModel {
         prop_offset: Vec3::ZERO,
         rotor_offset: vec3(0.0, 1.6, -0.2),
         tail_rotor_offset: vec3(0.12, 0.9, 4.85),
+        lights: vec![
+            nav(vec3(-0.7, 0.35, -1.8), Color::new(1.0, 0.12, 0.08, 1.0), Blink::Steady, 0.13),
+            nav(vec3(0.7, 0.35, -1.8), Color::new(0.10, 1.0, 0.22, 1.0), Blink::Steady, 0.13),
+            nav(vec3(0.0, 1.4, 5.1), Color::new(0.95, 0.95, 0.90, 1.0), Blink::Steady, 0.12),
+            nav(vec3(0.0, 1.7, -0.2), Color::new(1.0, 0.10, 0.05, 1.0), Blink::Beacon, 0.13),
+        ],
     }
 }

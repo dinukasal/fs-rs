@@ -1,6 +1,7 @@
 //! Game state: menu, flight loop, ground/crash handling and rendering.
 
 use macroquad::prelude::*;
+use macroquad::window::get_internal_gl;
 
 use crate::aircraft::AircraftKind;
 use crate::camera::{CameraMode, CameraRig};
@@ -373,6 +374,10 @@ impl Game {
             }
             Dynamics::Helicopter(_) => false,
         };
+        if self.player.stalled {
+            // Stall buffet shakes the camera as a warning.
+            self.camera.kick(0.04);
+        }
     }
 
     fn physics_step(&mut self, dt: f32) {
@@ -427,6 +432,7 @@ impl Game {
                 self.player.crashed = true;
                 self.player.crash_reason = reason;
                 self.mode = Mode::Crashed;
+                self.camera.kick(1.2);
                 return;
             }
         }
@@ -435,6 +441,9 @@ impl Game {
         self.player.body = body;
         self.player.max_altitude = self.player.max_altitude.max(self.player.body.pos.y);
 
+        if contact.just_touched {
+            self.camera.kick((contact.impact_speed * 0.18).clamp(0.05, 0.9));
+        }
         if contact.just_touched && contact.impact_speed > 0.05 {
             let on_runway = self.world.is_on_runway(x, z);
             let bank_deg = self.player.body.bank().abs().to_degrees();
@@ -708,7 +717,9 @@ impl Game {
     pub fn draw(&self) {
         clear_background(Color::new(0.55, 0.72, 0.88, 1.0));
         set_camera(&self.camera.to_camera3d());
-        self.world.draw(self.camera.pos);
+        let wind = self.wind_vector();
+        self.world.draw(self.camera.pos, wind);
+        self.draw_shadow();
         let hide_body = self.camera_mode == CameraMode::Cockpit && self.mode != Mode::Menu;
         models::draw(
             &self.player.model,
@@ -716,6 +727,7 @@ impl Game {
             self.player.prop_angle,
             self.player.rotor_angle,
             hide_body,
+            self.time,
         );
         set_default_camera();
 
@@ -742,6 +754,41 @@ impl Game {
                     self.controls_return != Mode::Menu,
                 );
             }
+        }
+    }
+
+    /// Soft blob shadow under the aircraft, projected onto the ground.
+    fn draw_shadow(&self) {
+        let spec = self.player.kind.spec();
+        let p = self.player.body.pos;
+        let ground = if self.world.is_water(p.x, p.z) {
+            crate::world::WATER_LEVEL
+        } else {
+            self.world.ground_y(p.x, p.z)
+        };
+        let agl = (p.y - ground - spec.gear_height).max(0.0);
+        let fade = (1.0 - agl / 150.0).clamp(0.0, 1.0);
+        if fade <= 0.02 {
+            return;
+        }
+        let scale = spec.shadow_radius * (1.0 + agl * 0.004) * (0.35 + 0.65 * fade);
+        // Keep the shadow above the runway / apron surface, which sits a few
+        // centimetres above the terrain height.
+        let y = if self.world.is_on_runway(p.x, p.z) {
+            crate::world::AIRPORT_ELEV + 0.2
+        } else {
+            ground + 0.1
+        };
+        let transform = Mat4::from_translation(vec3(p.x, y, p.z))
+            * Mat4::from_scale(vec3(scale, 1.0, scale));
+        // Draw without depth test: the translucent blob must not write depth
+        // in front of the undercarriage, which sits just above the ground.
+        unsafe {
+            get_internal_gl().quad_gl.depth_test(false);
+        }
+        crate::mesh_util::draw_mesh_at(&self.world.shadow, transform);
+        unsafe {
+            get_internal_gl().quad_gl.depth_test(true);
         }
     }
 

@@ -45,6 +45,11 @@ pub struct CameraRig {
     pub target: Vec3,
     pub up: Vec3,
     pub orbit_angle: f32,
+    /// Vertical field of view in degrees (speed-dependent).
+    pub fov: f32,
+    /// Remaining camera shake, 0..~1.5.
+    pub shake: f32,
+    shake_time: f32,
 }
 
 impl CameraRig {
@@ -55,6 +60,9 @@ impl CameraRig {
             target: Vec3::ZERO,
             up: Vec3::Y,
             orbit_angle: 0.7,
+            fov: 60.0,
+            shake: 0.0,
+            shake_time: 0.0,
         };
         rig.snap(spec, body);
         rig
@@ -67,6 +75,11 @@ impl CameraRig {
 
     pub fn update(&mut self, dt: f32, spec: &AircraftSpec, body: &Body) {
         self.update_inner(dt, spec, body, false);
+    }
+
+    /// Add camera shake (touchdowns, hard landings, stall buffet).
+    pub fn kick(&mut self, amount: f32) {
+        self.shake = (self.shake + amount).min(1.5);
     }
 
     fn update_inner(&mut self, dt: f32, spec: &AircraftSpec, body: &Body, snap: bool) {
@@ -105,6 +118,32 @@ impl CameraRig {
                 self.up = Vec3::Y;
             }
         }
+
+        // Speed-dependent field of view adds a sense of pace.
+        self.shake_time += dt;
+        let speed = body.speed();
+        let target_fov = match self.mode {
+            CameraMode::Chase => 60.0 + (speed / 220.0).clamp(0.0, 1.0) * 10.0,
+            CameraMode::Cockpit => 68.0 + (speed / 220.0).clamp(0.0, 1.0) * 4.0,
+            CameraMode::Orbit => 55.0,
+        };
+        if snap {
+            self.fov = target_fov;
+        } else {
+            self.fov += (target_fov - self.fov) * (1.0 - (-dt * 3.0).exp());
+            self.shake *= (-dt * 4.0).exp();
+            if self.shake > 0.001 {
+                let t = self.shake_time;
+                let a = self.shake * 0.35;
+                let off = vec3(
+                    (t * 61.0).sin() * a,
+                    (t * 47.0).cos() * a * 0.7,
+                    (t * 73.0).sin() * a * 0.4,
+                );
+                self.pos += off;
+                self.target += off * 0.4;
+            }
+        }
     }
 
     pub fn to_camera3d(&self) -> Camera3D {
@@ -112,7 +151,7 @@ impl CameraRig {
             position: self.pos,
             target: self.target,
             up: self.up,
-            fovy: 60f32.to_radians(),
+            fovy: self.fov.to_radians(),
             z_near: 0.4,
             z_far: 26000.0,
             ..Default::default()

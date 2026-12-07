@@ -85,11 +85,7 @@ impl MeshBuilder {
         self.indices.extend_from_slice(&[ia, ib, ic]);
     }
 
-    /// Unlit triangle (sky dome, water, emissive surfaces).
-    pub fn tri_raw(&mut self, a: Vec3, b: Vec3, c: Vec3, color: Color) {
-        self.tri_raw_gradient(a, b, c, color, color, color);
-    }
-
+    /// Unlit triangle with per-vertex colors (sky dome, water, shadows).
     pub fn tri_raw_gradient(
         &mut self,
         a: Vec3,
@@ -111,11 +107,6 @@ impl MeshBuilder {
     pub fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Color) {
         self.tri(a, b, c, color);
         self.tri(a, c, d, color);
-    }
-
-    pub fn quad_raw(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Color) {
-        self.tri_raw(a, b, c, color);
-        self.tri_raw(a, c, d, color);
     }
 
     /// Axis-aligned box.

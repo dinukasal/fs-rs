@@ -26,7 +26,7 @@ fn main() {
         sample_count: if screenshot { 1 } else { 4 },
         ..Default::default()
     };
-    // The terrain mesh has ~26k vertices, far above the default per-draw-call
+    // The terrain mesh has ~40k vertices, far above the default per-draw-call
     // capacity (10k verts / 5k indices), which silently truncates it.
     // Indices are u16 offset per draw call, so vertex capacity must stay < 65535.
     let mut conf: macroquad::conf::Conf = base.into();

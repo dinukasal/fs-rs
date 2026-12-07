@@ -22,6 +22,15 @@ every sound are generated procedurally at startup.
 
 *Every flight key can be rebound in game (`K` from the menu or the pause screen).*
 
+## Visuals
+
+Everything is generated procedurally and lit with baked per-vertex directional lighting:
+
+- island terrain with a beach and foam coastline, a depth-graded ocean and a gradient sky with a sun disc and halo
+- runway markings plus edge and threshold lights, apron, helipad, hangars, tower and a windsock that points with the live wind
+- low-poly Cessna, Boeing and Bell 206 models with navigation lights, an anti-collision beacon and strobes
+- a soft ground shadow under the aircraft, and chase / cockpit / orbit cameras with a speed-dependent field of view and shake on touchdown and stall
+
 ## Aircraft
 
 | # | Aircraft | Class | Notes |

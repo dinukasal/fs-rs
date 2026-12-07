@@ -25,6 +25,23 @@ fn text_centered(txt: &str, cx: f32, y: f32, size: f32, color: Color) {
     text_shadow(txt, cx - w * 0.5, y, size, color);
 }
 
+/// Soft darkening towards the screen edges.
+fn vignette() {
+    let (w, h) = (screen_width(), screen_height());
+    let layers = 26;
+    for i in 0..layers {
+        let inset = i as f32 * 5.0;
+        draw_rectangle_lines(
+            inset,
+            inset,
+            w - inset * 2.0,
+            h - inset * 2.0,
+            10.0,
+            Color::new(0.0, 0.0, 0.0, 0.010),
+        );
+    }
+}
+
 fn panel(x: f32, y: f32, w: f32, h: f32, border: Color) {
     draw_rectangle(x, y, w, h, PANEL);
     draw_rectangle_lines(x, y, w, h, 1.5, border);
@@ -48,6 +65,7 @@ pub struct HudState<'a> {
 }
 
 pub fn draw_flight_hud(s: &HudState) {
+    vignette();
     let (w, h) = (screen_width(), screen_height());
     let (cx, cy) = (w * 0.5, h * 0.5);
     let accent = s.spec.accent;
@@ -367,6 +385,7 @@ fn draw_attitude(body: &Body, cx: f32, cy: f32) {
 }
 
 pub fn draw_menu(selected: AircraftKind, time: f32, keybinds: &Keybinds) {
+    vignette();
     let (w, h) = (screen_width(), screen_height());
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.01, 0.02, 0.04, 0.45));
 
@@ -492,6 +511,7 @@ pub fn draw_menu(selected: AircraftKind, time: f32, keybinds: &Keybinds) {
 }
 
 pub fn draw_crash(reason: &str) {
+    vignette();
     let (w, h) = (screen_width(), screen_height());
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.25, 0.0, 0.0, 0.30));
     text_centered("AIRCRAFT DESTROYED", w * 0.5, h * 0.42, 46.0, HUD_RED);
@@ -506,6 +526,7 @@ pub fn draw_crash(reason: &str) {
 }
 
 pub fn draw_pause() {
+    vignette();
     let (w, h) = (screen_width(), screen_height());
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.35));
     text_centered("PAUSED", w * 0.5, h * 0.45, 44.0, HUD_WHITE);
@@ -575,6 +596,7 @@ pub fn draw_help(kind: AircraftKind, keybinds: &Keybinds) {
 }
 
 pub fn draw_controls(keybinds: &Keybinds, screen: &ControlsScreen, from_flight: bool) {
+    vignette();
     let (w, h) = (screen_width(), screen_height());
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.01, 0.02, 0.04, 0.55));
 

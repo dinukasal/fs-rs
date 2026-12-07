@@ -9,9 +9,9 @@ pub const AIRPORT_ELEV: f32 = 12.0;
 pub const RUNWAY_HALF_LEN: f32 = 1500.0;
 pub const RUNWAY_HALF_WIDTH: f32 = 23.0;
 
-const TERRAIN_SEGMENTS: usize = 160;
+const TERRAIN_SEGMENTS: usize = 200;
 const TERRAIN_HALF: f32 = 8000.0;
-const WATER_LEVEL: f32 = 0.3;
+pub const WATER_LEVEL: f32 = 0.3;
 
 pub struct World {
     pub terrain: Mesh,
@@ -21,6 +21,8 @@ pub struct World {
     pub buildings: Mesh,
     pub runway: Mesh,
     pub clouds: Vec<Mesh>,
+    pub windsock: Mesh,
+    pub shadow: Mesh,
     pub seed: u32,
 }
 
@@ -43,6 +45,8 @@ impl World {
         let buildings = Self::build_buildings();
         let runway = Self::build_runway();
         let clouds = Self::build_clouds(seed);
+        let windsock = Self::build_windsock();
+        let shadow = Self::build_shadow();
         Self {
             terrain,
             ocean,
@@ -51,6 +55,8 @@ impl World {
             buildings,
             runway,
             clouds,
+            windsock,
+            shadow,
             seed,
         }
     }
@@ -86,15 +92,13 @@ impl World {
         1.0 - n.y
     }
 
-    pub fn draw(&self, camera_pos: Vec3) {
+    pub fn draw(&self, camera_pos: Vec3, wind: Vec3) {
         draw_mesh_at(&self.sky, Mat4::from_translation(camera_pos));
-        // sun disc
-        draw_sphere(
-            camera_pos + crate::mesh_util::SUN_DIR.normalize() * 9000.0,
-            170.0,
-            None,
-            Color::new(1.0, 0.97, 0.82, 1.0),
-        );
+        // sun disc with a soft halo
+        let sun_pos = camera_pos + crate::mesh_util::SUN_DIR.normalize() * 9000.0;
+        draw_sphere(sun_pos, 170.0, None, Color::new(1.0, 0.97, 0.82, 1.0));
+        draw_sphere(sun_pos, 430.0, None, Color::new(1.0, 0.96, 0.84, 0.13));
+        draw_sphere(sun_pos, 950.0, None, Color::new(1.0, 0.93, 0.76, 0.05));
         draw_mesh(&self.ocean);
         draw_mesh(&self.terrain);
         for m in &self.trees {
@@ -102,9 +106,29 @@ impl World {
         }
         draw_mesh(&self.buildings);
         draw_mesh(&self.runway);
+        self.draw_windsock(wind);
         for m in &self.clouds {
             draw_mesh(m);
         }
+    }
+
+    fn draw_windsock(&self, wind: Vec3) {
+        let base = vec3(60.0, AIRPORT_ELEV + 6.0, 300.0);
+        let speed = vec2(wind.x, wind.z).length();
+        let yaw = if speed > 0.2 {
+            (-wind.x).atan2(-wind.z)
+        } else {
+            0.0
+        };
+        let droop = if speed > 0.2 {
+            (1.0 - (speed / 10.0).min(1.0)) * 1.1
+        } else {
+            1.45
+        };
+        let m = Mat4::from_translation(base)
+            * Mat4::from_rotation_y(yaw)
+            * Mat4::from_rotation_x(-droop);
+        draw_mesh_at(&self.windsock, m);
     }
 
     fn build_terrain(seed: u32) -> Mesh {
@@ -150,13 +174,34 @@ impl World {
         let mut b = MeshBuilder::new();
         let s = 30000.0;
         let y = WATER_LEVEL;
-        b.quad_raw(
-            vec3(-s, y, -s),
-            vec3(-s, y, s),
-            vec3(s, y, s),
-            vec3(s, y, -s),
-            Color::new(0.17, 0.36, 0.46, 1.0),
-        );
+        let n = 48;
+        let step = 2.0 * s / n as f32;
+        let shallow = Color::new(0.20, 0.46, 0.50, 1.0);
+        let mid = Color::new(0.13, 0.32, 0.43, 1.0);
+        let deep = Color::new(0.07, 0.18, 0.30, 1.0);
+        let color_at = |x: f32, z: f32| {
+            let r = (x * x + z * z).sqrt();
+            let mut c = lerp_color(shallow, mid, smoothstep(6500.0, 9500.0, r));
+            c = lerp_color(c, deep, smoothstep(9500.0, 16000.0, r));
+            // subtle ripples so the flat plane does not band
+            let ripple = value_noise(x * 0.004, z * 0.004, 3) * 0.5 + 0.5;
+            let v = 0.94 + ripple * 0.12;
+            Color::new(c.r * v, c.g * v, c.b * v, 1.0)
+        };
+        for j in 0..n {
+            for i in 0..n {
+                let x0 = -s + i as f32 * step;
+                let z0 = -s + j as f32 * step;
+                let (x1, z1) = (x0 + step, z0 + step);
+                let p = |x: f32, z: f32| vec3(x, y, z);
+                let c00 = color_at(x0, z0);
+                let c10 = color_at(x1, z0);
+                let c11 = color_at(x1, z1);
+                let c01 = color_at(x0, z1);
+                b.tri_raw_gradient(p(x0, z0), p(x1, z0), p(x1, z1), c00, c10, c11);
+                b.tri_raw_gradient(p(x0, z0), p(x1, z1), p(x0, z1), c00, c11, c01);
+            }
+        }
         b.build()
     }
 
@@ -288,6 +333,50 @@ impl World {
         // small shed
         b.add_box(vec3(90.0, g + 2.0, 150.0), vec3(8.0, 4.0, 6.0), wall);
         b.add_box(vec3(90.0, g + 4.2, 150.0), vec3(9.0, 0.4, 7.0), roof);
+        // windsock mast
+        b.add_cylinder(
+            vec3(60.0, g, 300.0),
+            vec3(60.0, g + 6.0, 300.0),
+            0.09,
+            0.06,
+            6,
+            Color::new(0.55, 0.57, 0.60, 1.0),
+        );
+        b.build()
+    }
+
+    fn build_windsock() -> Mesh {
+        let mut b = MeshBuilder::new();
+        let orange = Color::new(0.95, 0.42, 0.10, 1.0);
+        let white = Color::new(0.94, 0.94, 0.90, 1.0);
+        let mut z = 0.0;
+        let mut r = 0.55;
+        for (i, color) in [orange, white, orange, white].into_iter().enumerate() {
+            let z1 = z - 1.0;
+            let r1 = 0.55 - (i as f32 + 1.0) * 0.08;
+            b.add_cylinder(vec3(0.0, 0.0, z), vec3(0.0, 0.0, z1), r, r1, 8, color);
+            z = z1;
+            r = r1;
+        }
+        b.build()
+    }
+
+    fn build_shadow() -> Mesh {
+        let mut b = MeshBuilder::new();
+        let center = Color::new(0.0, 0.0, 0.0, 0.32);
+        let mid = Color::new(0.0, 0.0, 0.0, 0.13);
+        let edge = Color::new(0.0, 0.0, 0.0, 0.0);
+        let segs = 28;
+        let p = |i: usize, r: f32| {
+            let a = i as f32 / segs as f32 * std::f32::consts::TAU;
+            vec3(a.cos() * r, 0.0, a.sin() * r)
+        };
+        for i in 0..segs {
+            let j = (i + 1) % segs;
+            b.tri_raw_gradient(Vec3::ZERO, p(i, 0.55), p(j, 0.55), center, mid, mid);
+            b.tri_raw_gradient(p(i, 0.55), p(i, 1.0), p(j, 1.0), mid, edge, edge);
+            b.tri_raw_gradient(p(i, 0.55), p(j, 1.0), p(j, 0.55), mid, edge, mid);
+        }
         b.build()
     }
 
@@ -315,6 +404,41 @@ impl World {
             vec3(-RUNWAY_HALF_WIDTH, y, RUNWAY_HALF_LEN),
             asphalt,
         );
+        // edge lines
+        for sx in [-1.0f32, 1.0] {
+            let x = sx * (RUNWAY_HALF_WIDTH - 1.6);
+            b.quad(
+                vec3(x - 0.5, y + 0.05, -RUNWAY_HALF_LEN + 20.0),
+                vec3(x + 0.5, y + 0.05, -RUNWAY_HALF_LEN + 20.0),
+                vec3(x + 0.5, y + 0.05, RUNWAY_HALF_LEN - 20.0),
+                vec3(x - 0.5, y + 0.05, RUNWAY_HALF_LEN - 20.0),
+                mark,
+            );
+        }
+        // edge lights
+        let light = Color::new(1.0, 0.93, 0.62, 1.0);
+        let mut lz = -RUNWAY_HALF_LEN + 50.0;
+        while lz < RUNWAY_HALF_LEN - 50.0 {
+            for sx in [-1.0f32, 1.0] {
+                b.add_box(
+                    vec3(sx * (RUNWAY_HALF_WIDTH + 2.0), y + 0.3, lz),
+                    vec3(0.45, 0.6, 1.0),
+                    light,
+                );
+            }
+            lz += 100.0;
+        }
+        // threshold lights
+        let threshold = Color::new(0.25, 1.0, 0.35, 1.0);
+        for end in [-1.0f32, 1.0] {
+            for i in -9..=9 {
+                b.add_box(
+                    vec3(i as f32 * 2.4, y + 0.3, end * (RUNWAY_HALF_LEN + 1.5)),
+                    vec3(0.5, 0.6, 0.5),
+                    threshold,
+                );
+            }
+        }
         // centerline dashes
         let mut z = -RUNWAY_HALF_LEN + 60.0;
         while z < RUNWAY_HALF_LEN - 60.0 {
@@ -491,6 +615,10 @@ fn terrain_color(x: f32, z: f32, h: f32, slope: f32, seed: u32) -> Color {
     let mut c = lerp_color(grass_low, grass_high, t);
     if h < 8.0 {
         c = lerp_color(sand, c, smoothstep(2.0, 8.0, h));
+    }
+    if h < 1.6 {
+        let foam = 1.0 - smoothstep(0.35, 1.6, h);
+        c = lerp_color(c, Color::new(0.86, 0.89, 0.86, 1.0), foam * 0.85);
     }
     c = lerp_color(c, rock, smoothstep(0.25, 0.62, slope));
     c = lerp_color(c, snow, smoothstep(255.0, 340.0, h));
