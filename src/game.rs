@@ -5,6 +5,7 @@ use macroquad::prelude::*;
 use crate::aircraft::AircraftKind;
 use crate::camera::{CameraMode, CameraRig};
 use crate::hud::{self, HudState};
+use crate::input::{self, Action, Keybinds};
 use crate::models::{self, AircraftModel};
 use crate::physics::*;
 use crate::world::World;
@@ -16,6 +17,7 @@ pub struct GameArgs {
     pub aircraft: AircraftKind,
     pub demo: bool,
     pub menu: bool,
+    pub controls: bool,
     pub camera: CameraMode,
     pub screenshot: Option<String>,
     pub frames: usize,
@@ -28,6 +30,7 @@ impl Default for GameArgs {
             aircraft: AircraftKind::Cessna,
             demo: false,
             menu: false,
+            controls: false,
             camera: CameraMode::Chase,
             screenshot: None,
             frames: 90,
@@ -78,6 +81,7 @@ impl GameArgs {
                 }
                 "--demo" => out.demo = true,
                 "--menu" => out.menu = true,
+                "--controls" => out.controls = true,
                 _ => {}
             }
             i += 1;
@@ -92,6 +96,15 @@ pub enum Mode {
     Flying,
     Paused,
     Crashed,
+    Controls,
+}
+
+/// State of the key-binding screen.
+#[derive(Clone, Debug, Default)]
+pub struct ControlsScreen {
+    pub selected: usize,
+    pub rebinding: Option<Action>,
+    pub message: String,
 }
 
 pub struct Player {
@@ -118,6 +131,9 @@ pub struct Game {
     pub show_help: bool,
     pub time: f32,
     pub frames: usize,
+    pub keybinds: Keybinds,
+    pub controls_screen: ControlsScreen,
+    controls_return: Mode,
     accumulator: f32,
 }
 
@@ -158,6 +174,9 @@ impl Game {
             show_help: false,
             time: 0.0,
             frames: 0,
+            keybinds: Keybinds::load(&input::config_path()),
+            controls_screen: ControlsScreen::default(),
+            controls_return: Mode::Menu,
             accumulator: 0.0,
         };
 
@@ -165,12 +184,15 @@ impl Game {
         if args.demo {
             game.mode = Mode::Flying;
             game.camera = CameraRig::new(camera_mode, args.aircraft.spec(), &game.player.body);
-        } else if args.menu || args.screenshot.is_none() {
+        } else if args.menu || args.controls || args.screenshot.is_none() {
             game.mode = Mode::Menu;
             game.camera = CameraRig::new(CameraMode::Orbit, args.aircraft.spec(), &game.player.body);
         } else {
             game.mode = Mode::Flying;
             game.camera = CameraRig::new(camera_mode, args.aircraft.spec(), &game.player.body);
+        }
+        if args.controls {
+            game.open_controls(Mode::Menu);
         }
         game
     }
@@ -265,6 +287,15 @@ impl Game {
                 self.camera.mode = CameraMode::Chase;
                 self.camera
                     .update(dt, self.player.kind.spec(), &self.player.body);
+            }
+            Mode::Controls => {
+                self.handle_controls_input();
+                if self.mode == Mode::Controls {
+                    self.camera.mode = CameraMode::Orbit;
+                    self.camera
+                        .update(dt, self.player.kind.spec(), &self.player.body);
+                    self.animate(dt * 0.25);
+                }
             }
         }
     }
@@ -370,6 +401,9 @@ impl Game {
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
             self.start_flight(self.selected);
         }
+        if is_key_pressed(KeyCode::K) {
+            self.open_controls(Mode::Menu);
+        }
         if is_key_pressed(KeyCode::Escape) {
             std::process::exit(0);
         }
@@ -447,34 +481,34 @@ impl Game {
         }
 
         let mut target = Controls::default();
-        if is_key_down(KeyCode::Up) || is_key_down(KeyCode::W) {
+        if self.keybinds.down(Action::PitchUp) {
             target.pitch += 1.0;
         }
-        if is_key_down(KeyCode::Down) || is_key_down(KeyCode::S) {
+        if self.keybinds.down(Action::PitchDown) {
             target.pitch -= 1.0;
         }
-        if is_key_down(KeyCode::Left) || is_key_down(KeyCode::A) {
+        if self.keybinds.down(Action::RollLeft) {
             target.roll -= 1.0;
         }
-        if is_key_down(KeyCode::Right) || is_key_down(KeyCode::D) {
+        if self.keybinds.down(Action::RollRight) {
             target.roll += 1.0;
         }
-        if is_key_down(KeyCode::Q) {
+        if self.keybinds.down(Action::YawLeft) {
             target.yaw -= 1.0;
         }
-        if is_key_down(KeyCode::E) {
+        if self.keybinds.down(Action::YawRight) {
             target.yaw += 1.0;
         }
 
         let throttle_rate = 0.45;
-        if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
+        if self.keybinds.down(Action::ThrottleUp) {
             self.player.throttle = (self.player.throttle + throttle_rate * dt).min(1.0);
         }
-        if is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) {
+        if self.keybinds.down(Action::ThrottleDown) {
             self.player.throttle = (self.player.throttle - throttle_rate * dt).max(0.0);
         }
         target.throttle = self.player.throttle;
-        target.brake = is_key_down(KeyCode::Space);
+        target.brake = self.keybinds.down(Action::Brake);
 
         let rate = if self.player.kind.spec().dynamics.is_helicopter() {
             2.5
@@ -490,11 +524,69 @@ impl Game {
         if is_key_pressed(KeyCode::P) {
             self.mode = Mode::Flying;
         }
+        if is_key_pressed(KeyCode::K) {
+            self.open_controls(Mode::Paused);
+        }
         if is_key_pressed(KeyCode::Escape) {
             self.enter_menu();
         }
         if is_key_pressed(KeyCode::R) {
             self.reset_flight();
+        }
+    }
+
+    fn open_controls(&mut self, from: Mode) {
+        self.controls_return = from;
+        self.controls_screen = ControlsScreen::default();
+        self.mode = Mode::Controls;
+    }
+
+    fn save_keybinds(&self) {
+        let path = input::config_path();
+        if let Err(err) = self.keybinds.save(&path) {
+            eprintln!("could not save key bindings to {}: {err}", path.display());
+        }
+    }
+
+    fn handle_controls_input(&mut self) {
+        if let Some(action) = self.controls_screen.rebinding {
+            if let Some(key) = get_last_key_pressed() {
+                if key == KeyCode::Escape {
+                    self.controls_screen.rebinding = None;
+                    self.controls_screen.message = "Rebind cancelled".to_string();
+                } else if input::is_reserved(key) {
+                    self.controls_screen.message =
+                        format!("{} is reserved by the game", input::key_name(key));
+                } else {
+                    self.keybinds.bind(action, key);
+                    self.save_keybinds();
+                    self.controls_screen.rebinding = None;
+                    self.controls_screen.message =
+                        format!("{} bound to {}", action.label(), input::key_name(key));
+                }
+            }
+            return;
+        }
+
+        if is_key_pressed(KeyCode::Escape) {
+            self.mode = self.controls_return;
+            return;
+        }
+        let n = Action::COUNT;
+        if is_key_pressed(KeyCode::Up) {
+            self.controls_screen.selected = (self.controls_screen.selected + n - 1) % n;
+        }
+        if is_key_pressed(KeyCode::Down) {
+            self.controls_screen.selected = (self.controls_screen.selected + 1) % n;
+        }
+        if is_key_pressed(KeyCode::Enter) {
+            self.controls_screen.rebinding = Some(Action::ALL[self.controls_screen.selected]);
+            self.controls_screen.message = "Press a key to bind (ESC to cancel)".to_string();
+        }
+        if is_key_pressed(KeyCode::R) {
+            self.keybinds.reset_to_defaults();
+            self.save_keybinds();
+            self.controls_screen.message = "Default bindings restored".to_string();
         }
     }
 
@@ -524,11 +616,11 @@ impl Game {
         set_default_camera();
 
         match self.mode {
-            Mode::Menu => hud::draw_menu(self.selected, self.time),
+            Mode::Menu => hud::draw_menu(self.selected, self.time, &self.keybinds),
             Mode::Flying => {
                 hud::draw_flight_hud(&self.hud_state());
                 if self.show_help {
-                    hud::draw_help(self.player.kind);
+                    hud::draw_help(self.player.kind, &self.keybinds);
                 }
             }
             Mode::Paused => {
@@ -538,6 +630,13 @@ impl Game {
             Mode::Crashed => {
                 hud::draw_flight_hud(&self.hud_state());
                 hud::draw_crash(&self.player.crash_reason);
+            }
+            Mode::Controls => {
+                hud::draw_controls(
+                    &self.keybinds,
+                    &self.controls_screen,
+                    self.controls_return != Mode::Menu,
+                );
             }
         }
     }

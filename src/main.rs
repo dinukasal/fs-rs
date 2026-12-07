@@ -5,6 +5,7 @@ mod audio;
 mod camera;
 mod game;
 mod hud;
+mod input;
 mod mesh_util;
 mod models;
 mod noise;

@@ -3,10 +3,24 @@
 A small Microsoft-Flight-Simulator-style flight simulator written from scratch in **Rust** on top of
 [macroquad](https://github.com/not-fl3/macroquad). Fly a Cessna 172, a Boeing 737 or a Bell 206
 helicopter over a procedurally generated island, with a real 6-DOF flight model, HUD, chase /
-cockpit / orbit cameras and a main menu.
+cockpit / orbit cameras, rebindable controls and a main menu.
 
 No game engine, no external assets: terrain, sky, airport, trees, clouds, all three aircraft and
 every sound are generated procedurally at startup.
+
+## Screenshots
+
+![Main menu](shots/menu.png)
+
+*Main menu - pick an aircraft and fly.*
+
+![Cessna 172 parked on the runway](shots/cessna_parked.png)
+
+*Cessna 172S Skyhawk lined up on the runway.*
+
+![Key binding screen](shots/controls.png)
+
+*Every flight key can be rebound in game (`K` from the menu or the pause screen).*
 
 ## Aircraft
 
@@ -32,8 +46,8 @@ For development `cargo run` is fine - dependencies are compiled with optimisatio
 
 | Key | Action |
 |-----|--------|
-| `W` / `↑` | Pitch up (pull) |
-| `S` / `↓` | Pitch down (push) |
+| `S` / `↓` | Pitch up (pull) |
+| `W` / `↑` | Pitch down (push) |
 | `A` / `←` , `D` / `→` | Roll left / right |
 | `Q` , `E` | Rudder left / right |
 | `Shift` / `Ctrl` | Throttle up / down |
@@ -46,14 +60,22 @@ For development `cargo run` is fine - dependencies are compiled with optimisatio
 | `1` / `2` / `3` | Switch aircraft |
 | `Esc` | Main menu |
 
+Pitch follows joystick convention: push forward (`W` / `↑`) to lower the nose, pull back
+(`S` / `↓`) to raise it.
+
+Every flight key can be rebound in game - press `K` from the main menu or the pause screen,
+then `↑`/`↓` + `Enter` on the key-binding screen. Bindings are saved to
+`~/.config/subq-flight/keybinds.conf` (override the location with `SUBQ_FLIGHT_CONFIG`).
+The same file can be edited by hand: one `action = key, key` line per action.
+
 ### Helicopter
 
-`W/S` cyclic back/forward, `A/D` cyclic left/right, `Q/E` pedals, `Shift/Ctrl` collective,
-`Space` brakes - everything else is the same.
+`S/↓` cyclic back (nose up), `W/↑` cyclic forward (nose down), `A/D` cyclic left/right,
+`Q/E` pedals, `Shift/Ctrl` collective, `Space` brakes - everything else is the same.
 
 ### Menu
 
-`↑`/`↓` or `1`-`3` select an aircraft, `Enter` fly, `Esc` quit.
+`↑`/`↓` or `W`/`S` select an aircraft, `1`-`3` quick pick, `K` controls, `Enter` fly, `Esc` quit.
 
 ## Sound
 
@@ -75,6 +97,7 @@ cargo run -- [options]
   --camera <chase|cockpit|orbit>
   --demo                 spawn airborne instead of parked
   --menu                 start in the main menu
+  --controls             start on the key-binding screen
   --screenshot <file>    render N frames, save a PNG and exit
   --frames <n>           frames to render before the screenshot (default 90)
   --seed <n>             terrain seed (default 7)
@@ -117,6 +140,7 @@ src/
   models.rs     procedural low-poly aircraft models
   world.rs      terrain, runway, airport, trees, clouds, sky
   hud.rs        HUD, pitch ladder, menu, overlays
+  input.rs      configurable key bindings, saved to the user config directory
   audio.rs      procedural sound synthesis and the audio mixer
   noise.rs      deterministic value noise / FBM / ridged noise
   camera.rs     chase / cockpit / orbit camera rig
@@ -126,7 +150,7 @@ src/
 ## Testing
 
 ```sh
-cargo test      # 39 unit + integration tests
+cargo test      # 43 unit + integration tests
 cargo clippy    # clean
 ```
 

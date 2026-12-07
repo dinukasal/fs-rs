@@ -4,6 +4,8 @@ use macroquad::prelude::*;
 
 use crate::aircraft::{AircraftKind, AircraftSpec};
 use crate::camera::CameraMode;
+use crate::game::ControlsScreen;
+use crate::input::{self, Action, Keybinds};
 use crate::physics::{Body, Controls};
 
 const HUD_WHITE: Color = Color::new(0.95, 0.97, 1.0, 1.0);
@@ -221,7 +223,7 @@ fn draw_attitude(body: &Body, cx: f32, cy: f32) {
     draw_triangle(tip, b1, b2, HUD_AMBER);
 }
 
-pub fn draw_menu(selected: AircraftKind, time: f32) {
+pub fn draw_menu(selected: AircraftKind, time: f32, keybinds: &Keybinds) {
     let (w, h) = (screen_width(), screen_height());
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.01, 0.02, 0.04, 0.45));
 
@@ -320,14 +322,25 @@ pub fn draw_menu(selected: AircraftKind, time: f32) {
         HUD_DIM,
     );
     text_centered(
-        "W/↑ nose up · S/↓ nose down · A/D roll · Q/E rudder · SHIFT/CTRL throttle · SPACE brakes",
+        &format!(
+            "{} pitch up · {} pitch down · {} / {} roll · {} / {} rudder · {} / {} throttle · {} brakes",
+            keybinds.label(Action::PitchUp),
+            keybinds.label(Action::PitchDown),
+            keybinds.label(Action::RollLeft),
+            keybinds.label(Action::RollRight),
+            keybinds.label(Action::YawLeft),
+            keybinds.label(Action::YawRight),
+            keybinds.label(Action::ThrottleUp),
+            keybinds.label(Action::ThrottleDown),
+            keybinds.label(Action::Brake),
+        ),
         w * 0.5,
         h - 74.0,
-        14.0,
+        13.0,
         HUD_DIM,
     );
     text_centered(
-        "↑/↓ select aircraft · 1-3 quick pick · ENTER fly · ESC quit",
+        "↑/↓ select aircraft · 1-3 quick pick · ENTER fly · K controls · ESC quit",
         w * 0.5,
         h - 46.0,
         16.0,
@@ -354,7 +367,7 @@ pub fn draw_pause() {
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.35));
     text_centered("PAUSED", w * 0.5, h * 0.45, 44.0, HUD_WHITE);
     text_centered(
-        "P  resume        ESC  main menu",
+        "P  resume        K  controls        ESC  main menu",
         w * 0.5,
         h * 0.45 + 40.0,
         18.0,
@@ -362,32 +375,45 @@ pub fn draw_pause() {
     );
 }
 
-pub fn draw_help(kind: AircraftKind) {
+pub fn draw_help(kind: AircraftKind, keybinds: &Keybinds) {
     let h = screen_height();
     let heli = matches!(kind.spec().dynamics, crate::physics::Dynamics::Helicopter(_));
-    let lines: [(&str, &str); 9] = if heli {
-        [
-            ("W / ↑", "cyclic back (nose up)"),
-            ("S / ↓", "cyclic forward (nose down)"),
-            ("A / D", "cyclic left / right"),
-            ("Q / E", "pedals (yaw left / right)"),
-            ("SHIFT / CTRL", "collective up / down"),
-            ("SPACE", "wheel brakes"),
-            ("C", "camera mode"),
-            ("M", "mute audio"),
-            ("P / R / ESC", "pause / reset / menu"),
+    let both = |a: Action, b: Action| format!("{} / {}", keybinds.label(a), keybinds.label(b));
+    let lines: Vec<(String, &str)> = if heli {
+        vec![
+            (keybinds.label(Action::PitchUp), "cyclic back (nose up)"),
+            (keybinds.label(Action::PitchDown), "cyclic forward (nose down)"),
+            (
+                both(Action::RollLeft, Action::RollRight),
+                "cyclic left / right",
+            ),
+            (both(Action::YawLeft, Action::YawRight), "pedals (yaw)"),
+            (
+                both(Action::ThrottleUp, Action::ThrottleDown),
+                "collective up / down",
+            ),
+            (keybinds.label(Action::Brake), "wheel brakes"),
+            ("C".into(), "camera mode"),
+            ("M".into(), "mute audio"),
+            ("P / R / ESC".into(), "pause / reset / menu"),
         ]
     } else {
-        [
-            ("W / ↑", "pitch up (pull)"),
-            ("S / ↓", "pitch down (push)"),
-            ("A / ← → / D", "roll left / right"),
-            ("Q / E", "rudder left / right"),
-            ("SHIFT / CTRL", "throttle up / down"),
-            ("SPACE", "wheel brakes"),
-            ("C", "camera mode"),
-            ("M", "mute audio"),
-            ("P / R / ESC", "pause / reset / menu"),
+        vec![
+            (keybinds.label(Action::PitchUp), "pitch up (pull)"),
+            (keybinds.label(Action::PitchDown), "pitch down (push)"),
+            (
+                both(Action::RollLeft, Action::RollRight),
+                "roll left / right",
+            ),
+            (both(Action::YawLeft, Action::YawRight), "rudder left / right"),
+            (
+                both(Action::ThrottleUp, Action::ThrottleDown),
+                "throttle up / down",
+            ),
+            (keybinds.label(Action::Brake), "wheel brakes"),
+            ("C".into(), "camera mode"),
+            ("M".into(), "mute audio"),
+            ("P / R / ESC".into(), "pause / reset / menu"),
         ]
     };
     let pw = 380.0;
@@ -399,6 +425,75 @@ pub fn draw_help(kind: AircraftKind) {
     for (i, (key, action)) in lines.iter().enumerate() {
         let yy = py + 52.0 + i as f32 * 26.0;
         text_shadow(key, px + 18.0, yy, 14.0, HUD_AMBER);
-        text_shadow(action, px + 150.0, yy, 14.0, HUD_DIM);
+        text_shadow(action, px + 180.0, yy, 14.0, HUD_DIM);
     }
+}
+
+pub fn draw_controls(keybinds: &Keybinds, screen: &ControlsScreen, from_flight: bool) {
+    let (w, h) = (screen_width(), screen_height());
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.01, 0.02, 0.04, 0.55));
+
+    text_centered("CONTROLS", w * 0.5, 92.0, 44.0, HUD_WHITE);
+    text_centered(
+        if from_flight {
+            "REBIND FLIGHT KEYS · ESC RETURNS TO THE COCKPIT"
+        } else {
+            "REBIND FLIGHT KEYS"
+        },
+        w * 0.5,
+        122.0,
+        15.0,
+        HUD_DIM,
+    );
+
+    let row_h = 34.0;
+    let pw = 560.0;
+    let ph = 34.0 + Action::COUNT as f32 * row_h;
+    let px = (w - pw) * 0.5;
+    let py = h * 0.5 - ph * 0.5 + 16.0;
+    panel(px, py, pw, ph, Color::new(1.0, 1.0, 1.0, 0.18));
+
+    for (i, action) in Action::ALL.iter().enumerate() {
+        let yy = py + 34.0 + i as f32 * row_h;
+        let selected = i == screen.selected;
+        let rebinding = screen.rebinding == Some(*action);
+        if selected {
+            draw_rectangle(
+                px + 8.0,
+                yy - 21.0,
+                pw - 16.0,
+                row_h - 2.0,
+                Color::new(1.0, 1.0, 1.0, 0.07),
+            );
+            draw_rectangle(px + 8.0, yy - 21.0, 3.0, row_h - 2.0, HUD_AMBER);
+        }
+        let row_color = if selected { HUD_WHITE } else { HUD_DIM };
+        text_shadow(action.label(), px + 26.0, yy, 16.0, row_color);
+        let value = if rebinding {
+            "PRESS A KEY…".to_string()
+        } else {
+            keybinds.label(*action)
+        };
+        let vw = measure_text(&value, None, 16, 1.0).width;
+        let value_color = if rebinding || selected { HUD_AMBER } else { HUD_DIM };
+        text_shadow(&value, px + pw - 26.0 - vw, yy, 16.0, value_color);
+    }
+
+    if !screen.message.is_empty() {
+        text_centered(&screen.message, w * 0.5, py + ph + 30.0, 15.0, HUD_AMBER);
+    }
+    text_centered(
+        "↑/↓ select · ENTER rebind · R reset defaults · ESC back",
+        w * 0.5,
+        h - 72.0,
+        15.0,
+        HUD_DIM,
+    );
+    text_centered(
+        &format!("Saved to {}", input::config_path().display()),
+        w * 0.5,
+        h - 46.0,
+        12.0,
+        Color::new(0.72, 0.78, 0.84, 0.6),
+    );
 }
