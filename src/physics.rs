@@ -22,6 +22,13 @@ pub struct Controls {
     /// 0..1 engine power / collective.
     pub throttle: f32,
     pub brake: bool,
+    /// Pitch trim, -1..=1, added to the elevator input.
+    pub trim: f32,
+    /// Flap setting, 0..=1 (fixed wing only).
+    pub flaps: f32,
+    /// Wind velocity in world space, m/s. Aerodynamics act on airspeed,
+    /// not ground speed, so this shifts lift, drag and angle of attack.
+    pub wind: Vec3,
 }
 
 impl Controls {
@@ -91,9 +98,9 @@ impl Body {
             d
         }
     }
-    /// Angle of attack in radians.
-    pub fn alpha(&self) -> f32 {
-        let vb = self.orient.inverse() * self.vel;
+    /// Angle of attack in radians, relative to the air mass.
+    pub fn alpha_rel(&self, wind: Vec3) -> f32 {
+        let vb = self.orient.inverse() * (self.vel - wind);
         (-vb.y).atan2(-vb.z)
     }
     pub fn vertical_speed(&self) -> f32 {
@@ -159,6 +166,10 @@ pub struct FixedWing {
     pub pitch_stab: f32,
     pub yaw_stab: f32,
     pub dihedral: f32,
+    /// Extra lift coefficient at full flaps.
+    pub flap_lift: f32,
+    /// Extra drag coefficient at full flaps.
+    pub flap_drag: f32,
 }
 
 impl FixedWing {
@@ -233,9 +244,11 @@ pub fn step(body: &mut Body, dynamics: &Dynamics, controls: &Controls, dt: f32) 
 
 pub fn step_fixed_wing(body: &mut Body, fw: &FixedWing, c: &Controls, dt: f32) {
     let rho = air_density(body.pos.y);
-    let v = body.vel.length();
-    let v_hat = if v > 1e-4 { body.vel / v } else { Vec3::ZERO };
-    let v_body = body.orient.inverse() * body.vel;
+    // Wind is how the air mass moves; the aircraft flies through the air.
+    let air_vel = body.vel - c.wind;
+    let v = air_vel.length();
+    let v_hat = if v > 1e-4 { air_vel / v } else { Vec3::ZERO };
+    let v_body = body.orient.inverse() * air_vel;
     let alpha = (-v_body.y).atan2(-v_body.z);
     let beta = v_body.x.atan2((-v_body.z).abs().max(0.3));
     let qbar = 0.5 * rho * v * v;
@@ -245,10 +258,11 @@ pub fn step_fixed_wing(body: &mut Body, fw: &FixedWing, c: &Controls, dt: f32) {
     let right = body.right();
 
     if v > 0.5 {
-        let cl = lift_coefficient(fw, alpha);
+        let cl = (lift_coefficient(fw, alpha) + c.flaps.clamp(0.0, 1.0) * fw.flap_lift)
+            .clamp(-fw.cl_max, fw.cl_max);
         let lift_dir = right.cross(v_hat).normalize_or_zero();
         let lift = qbar * fw.wing_area * cl;
-        let cd = fw.cd0 + fw.induced_k * cl * cl;
+        let cd = fw.cd0 + fw.induced_k * cl * cl + c.flaps.clamp(0.0, 1.0) * fw.flap_drag;
         let drag = qbar * fw.wing_area * cd;
         force += lift_dir * lift - v_hat * drag;
         // fuselage side force
@@ -259,8 +273,9 @@ pub fn step_fixed_wing(body: &mut Body, fw: &FixedWing, c: &Controls, dt: f32) {
         torque.x -= fw.pitch_stab * alpha * q_eff;
         torque.y -= fw.yaw_stab * beta * q_eff;
         torque.z += fw.dihedral * beta * q_eff;
-        // control authority
-        torque.x += c.pitch * fw.pitch_power * q_eff;
+        // control authority (trim adds to the elevator input)
+        let pitch_in = (c.pitch + c.trim).clamp(-1.0, 1.0);
+        torque.x += pitch_in * fw.pitch_power * q_eff;
         torque.z -= c.roll * fw.roll_power * q_eff;
         torque.y -= c.yaw * fw.yaw_power * q_eff;
     }
@@ -277,8 +292,9 @@ pub fn step_fixed_wing(body: &mut Body, fw: &FixedWing, c: &Controls, dt: f32) {
 
 pub fn step_helicopter(body: &mut Body, h: &Helicopter, c: &Controls, dt: f32) {
     let rho = air_density(body.pos.y);
-    let v = body.vel.length();
-    let v_hat = if v > 1e-4 { body.vel / v } else { Vec3::ZERO };
+    let air_vel = body.vel - c.wind;
+    let v = air_vel.length();
+    let v_hat = if v > 1e-4 { air_vel / v } else { Vec3::ZERO };
     let up = body.up();
 
     let thrust = c.throttle.max(0.0) * h.max_thrust;
@@ -426,6 +442,8 @@ mod tests {
             pitch_stab: 0.30,
             yaw_stab: 0.55,
             dihedral: 0.04,
+            flap_lift: 0.45,
+            flap_drag: 0.05,
         }
     }
 
@@ -565,7 +583,7 @@ mod tests {
     #[test]
     fn helicopter_cyclic_moves_forward() {
         let h = test_heli();
-        let mut b = Body::new(vec3(0.0, 100.0, 0.0), Quat::IDENTITY);
+        let b = Body::new(vec3(0.0, 100.0, 0.0), Quat::IDENTITY);
         let mut b2 = b.clone();
         let c = Controls {
             pitch: 1.0,
@@ -593,6 +611,7 @@ mod tests {
                 yaw: (t * 0.3).sin() * 0.4,
                 throttle: 0.7,
                 brake: false,
+                ..Default::default()
             };
             step_fixed_wing(&mut b, &fw, &c, 1.0 / 120.0);
             assert!(
@@ -647,5 +666,69 @@ mod tests {
         assert!(level.bank().abs() < 1e-3);
         let right = Body::new(Vec3::ZERO, Quat::from_rotation_z(-0.3));
         assert!(right.bank() > 0.2, "bank = {}", right.bank());
+    }
+
+    #[test]
+    fn trim_pitches_up_without_stick_input() {
+        let fw = test_fw();
+        let mut b = level_body(55.0);
+        let c = Controls {
+            trim: 0.5,
+            throttle: 0.6,
+            ..Default::default()
+        };
+        for _ in 0..120 {
+            step_fixed_wing(&mut b, &fw, &c, 1.0 / 120.0);
+        }
+        assert!(b.pitch() > 0.03, "pitch = {}", b.pitch());
+    }
+
+    #[test]
+    fn flaps_add_lift_at_low_speed() {
+        let fw = test_fw();
+        let run = |flaps: f32| {
+            let mut b = level_body(32.0);
+            b.pos.y = 100.0;
+            let c = Controls {
+                flaps,
+                throttle: 0.5,
+                ..Default::default()
+            };
+            for _ in 0..30 {
+                step_fixed_wing(&mut b, &fw, &c, 1.0 / 120.0);
+            }
+            b.vel.y
+        };
+        let clean = run(0.0);
+        let flapped = run(1.0);
+        assert!(
+            flapped > clean + 0.02,
+            "flaps should add upward force: clean {clean} flapped {flapped}"
+        );
+    }
+
+    #[test]
+    fn headwind_increases_airspeed_and_lift() {
+        let fw = test_fw();
+        let run = |wind: Vec3| {
+            let mut b = level_body(40.0);
+            b.pos.y = 100.0;
+            let c = Controls {
+                wind,
+                throttle: 0.5,
+                ..Default::default()
+            };
+            for _ in 0..10 {
+                step_fixed_wing(&mut b, &fw, &c, 1.0 / 120.0);
+            }
+            b.vel.y
+        };
+        // Forward is -Z, so a headwind blows towards +Z.
+        let still = run(Vec3::ZERO);
+        let headwind = run(vec3(0.0, 0.0, 20.0));
+        assert!(
+            headwind > still + 0.05,
+            "headwind should add lift: still {still} headwind {headwind}"
+        );
     }
 }

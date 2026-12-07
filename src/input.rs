@@ -22,10 +22,13 @@ pub enum Action {
     ThrottleUp,
     ThrottleDown,
     Brake,
+    TrimUp,
+    TrimDown,
+    Flaps,
 }
 
 impl Action {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 12;
 
     pub const ALL: [Action; Self::COUNT] = [
         Action::PitchUp,
@@ -37,6 +40,9 @@ impl Action {
         Action::ThrottleUp,
         Action::ThrottleDown,
         Action::Brake,
+        Action::TrimUp,
+        Action::TrimDown,
+        Action::Flaps,
     ];
 
     /// Human-readable name shown in the HUD.
@@ -51,6 +57,9 @@ impl Action {
             Action::ThrottleUp => "Throttle up",
             Action::ThrottleDown => "Throttle down",
             Action::Brake => "Wheel brakes",
+            Action::TrimUp => "Pitch trim up",
+            Action::TrimDown => "Pitch trim down",
+            Action::Flaps => "Flaps cycle",
         }
     }
 
@@ -66,6 +75,9 @@ impl Action {
             Action::ThrottleUp => "throttle_up",
             Action::ThrottleDown => "throttle_down",
             Action::Brake => "brake",
+            Action::TrimUp => "trim_up",
+            Action::TrimDown => "trim_down",
+            Action::Flaps => "flaps",
         }
     }
 
@@ -250,6 +262,9 @@ impl Keybinds {
                 &[KeyCode::LeftControl, KeyCode::RightControl],
             ),
             (Action::Brake, &[KeyCode::Space]),
+            (Action::TrimUp, &[KeyCode::Period]),
+            (Action::TrimDown, &[KeyCode::Comma]),
+            (Action::Flaps, &[KeyCode::F]),
         ];
         for (action, keys) in defaults {
             self.keys[action as usize] = keys.to_vec();
@@ -271,6 +286,11 @@ impl Keybinds {
 
     pub fn down(&self, action: Action) -> bool {
         self.keys(action).iter().any(|k| is_key_down(*k))
+    }
+
+    /// True on the frame an action's key was pressed.
+    pub fn pressed(&self, action: Action) -> bool {
+        self.keys(action).iter().any(|k| is_key_pressed(*k))
     }
 
     /// Bind `key` to `action`, removing it from every other action.

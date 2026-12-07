@@ -51,6 +51,8 @@ For development `cargo run` is fine - dependencies are compiled with optimisatio
 | `A` / `←` , `D` / `→` | Roll left / right |
 | `Q` , `E` | Rudder left / right |
 | `Shift` / `Ctrl` | Throttle up / down |
+| `,` / `.` | Pitch trim down / up |
+| `F` | Flaps (0° → 15° → 30°) |
 | `Space` | Wheel brakes (on ground) |
 | `C` | Cycle camera (chase / cockpit / orbit) |
 | `P` | Pause |
@@ -67,6 +69,13 @@ Every flight key can be rebound in game - press `K` from the main menu or the pa
 then `↑`/`↓` + `Enter` on the key-binding screen. Bindings are saved to
 `~/.config/subq-flight/keybinds.conf` (override the location with `SUBQ_FLIGHT_CONFIG`).
 The same file can be edited by hand: one `action = key, key` line per action.
+
+### HUD
+
+The flight HUD shows airspeed, altitude, vertical speed, heading, the attitude indicator with a
+pitch ladder and bank arc, plus a flight timer, maximum altitude, angle of attack, flap and trim
+settings and the current wind. Touchdowns are graded (`BUTTER` / `SMOOTH` / `FIRM` / `HARD`) from
+sink rate, bank angle and runway centreline offset in a short debrief panel.
 
 ### Helicopter
 
@@ -122,6 +131,10 @@ framebuffer to a PNG - handy for automated visual checks (see `shots/`).
   authority scaled by dynamic pressure, rotary damping, density altitude effects on thrust and lift.
 - **Helicopter model**: collective thrust along the tilted rotor disc, cyclic control of disc tilt and
   body torque, tail-rotor yaw, auto-level stability augmentation when the cyclic is neutral.
+- **Atmosphere**: airspeed is measured relative to a slowly shifting, gusting wind, so headwinds add
+  lift and crosswinds matter on take-off and landing; density altitude affects thrust and lift.
+- **Flaps and trim**: flaps add lift and drag (lowering the usable approach speed), pitch trim offsets
+  the elevator so you can fly hands-off at a chosen attitude.
 - **Ground handling**: wheel/skid contact, rolling resistance and brakes, steerable nosewheel,
   rotation on the runway, take-off, gentle landings, hard-landing and wing-strike detection,
   terrain and ocean impacts.
@@ -150,7 +163,7 @@ src/
 ## Testing
 
 ```sh
-cargo test      # 43 unit + integration tests
+cargo test      # 46 unit + integration tests
 cargo clippy    # clean
 ```
 

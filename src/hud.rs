@@ -4,7 +4,7 @@ use macroquad::prelude::*;
 
 use crate::aircraft::{AircraftKind, AircraftSpec};
 use crate::camera::CameraMode;
-use crate::game::ControlsScreen;
+use crate::game::{ControlsScreen, LandingReport};
 use crate::input::{self, Action, Keybinds};
 use crate::physics::{Body, Controls};
 
@@ -39,6 +39,12 @@ pub struct HudState<'a> {
     pub on_ground: bool,
     pub camera: CameraMode,
     pub time: f32,
+    pub trim: f32,
+    pub flaps: f32,
+    pub flight_time: f32,
+    pub max_altitude: f32,
+    pub landing: Option<&'a LandingReport>,
+    pub landing_age: f32,
 }
 
 pub fn draw_flight_hud(s: &HudState) {
@@ -62,6 +68,61 @@ pub fn draw_flight_hud(s: &HudState) {
         12.0,
         HUD_DIM,
     );
+
+    // ---- flight timer, flaps, trim ----
+    let mins = (s.flight_time / 60.0) as u32;
+    let secs = (s.flight_time % 60.0) as u32;
+    text_shadow(
+        &format!(
+            "T+ {mins:02}:{secs:02}   MAX {:.0} ft",
+            s.max_altitude * 3.280_84
+        ),
+        26.0,
+        130.0,
+        13.0,
+        HUD_DIM,
+    );
+    if !s.spec.dynamics.is_helicopter() {
+        let flap_color = if s.flaps > 0.05 { HUD_AMBER } else { HUD_DIM };
+        text_shadow(
+            &format!("FLAPS {:>3.0}°", s.flaps * 30.0),
+            26.0,
+            150.0,
+            13.0,
+            flap_color,
+        );
+        text_shadow(
+            &format!("TRIM {:+.2}", s.trim),
+            26.0,
+            170.0,
+            13.0,
+            if s.trim.abs() > 0.05 { HUD_AMBER } else { HUD_DIM },
+        );
+    }
+    let aoa = s.body.alpha_rel(s.controls.wind).to_degrees();
+    text_shadow(
+        &format!("AOA {aoa:+5.1}°"),
+        26.0,
+        190.0,
+        13.0,
+        if s.stalled { HUD_RED } else { HUD_DIM },
+    );
+
+    // ---- wind ----
+    let wind = s.controls.wind;
+    let wind_speed = vec2(wind.x, wind.z).length();
+    if wind_speed > 0.3 {
+        // Meteorological convention: the direction the wind blows FROM.
+        let toward = wind.x.atan2(-wind.z).to_degrees();
+        let from = (toward + 180.0).rem_euclid(360.0);
+        let label = format!("WIND {from:03.0}°  {wind_speed:.1} m/s");
+        let lw = measure_text(&label, None, 12, 1.0).width;
+        text_shadow(&label, w - lw - 30.0, 40.0, 12.0, HUD_DIM);
+        let a = toward.to_radians();
+        let (ax, ay) = (w - lw - 48.0, 79.0);
+        draw_line(ax, ay, ax + a.sin() * 14.0, ay - a.cos() * 14.0, 2.0, HUD_DIM);
+        draw_circle(ax + a.sin() * 14.0, ay - a.cos() * 14.0, 2.5, HUD_DIM);
+    }
 
     // ---- heading ----
     text_centered(&format!("{:03.0}°", s.body.heading_deg()), cx, 44.0, 26.0, HUD_WHITE);
@@ -139,6 +200,88 @@ pub fn draw_flight_hud(s: &HudState) {
     // ---- brake indicator ----
     if s.controls.brake && s.on_ground {
         text_shadow("BRAKES", w - 110.0, h - 150.0, 14.0, HUD_AMBER);
+    }
+
+    // ---- touchdown debrief ----
+    if let Some(report) = s.landing {
+        draw_landing(report, s.landing_age);
+    }
+}
+
+fn draw_landing(report: &LandingReport, age: f32) {
+    let fade = (1.0 - age / 5.0).clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let (w, h) = (screen_width(), screen_height());
+    let pw = 390.0;
+    let ph = 124.0;
+    let px = (w - pw) * 0.5;
+    let py = h * 0.60;
+    let color = match report.rating() {
+        3 => HUD_GREEN,
+        2 => HUD_GREEN,
+        1 => HUD_AMBER,
+        _ => HUD_RED,
+    };
+    let alpha = fade * 0.9;
+    draw_rectangle(
+        px,
+        py,
+        pw,
+        ph,
+        Color::new(0.02, 0.04, 0.07, 0.75 * fade),
+    );
+    draw_rectangle_lines(
+        px,
+        py,
+        pw,
+        ph,
+        1.5,
+        Color::new(color.r, color.g, color.b, alpha),
+    );
+    text_centered(
+        "TOUCHDOWN",
+        w * 0.5,
+        py + 28.0,
+        14.0,
+        Color::new(HUD_DIM.r, HUD_DIM.g, HUD_DIM.b, fade),
+    );
+    text_centered(
+        report.grade,
+        w * 0.5,
+        py + 58.0,
+        30.0,
+        Color::new(color.r, color.g, color.b, alpha),
+    );
+    text_centered(
+        &format!(
+            "{:.0} fpm  ·  {:.0} kt  ·  bank {:.1}°",
+            report.sink_mps * 196.85,
+            report.speed_kt,
+            report.bank_deg
+        ),
+        w * 0.5,
+        py + 84.0,
+        15.0,
+        Color::new(HUD_WHITE.r, HUD_WHITE.g, HUD_WHITE.b, fade),
+    );
+    if let Some(offset) = report.centerline_m {
+        text_centered(
+            &format!("runway centreline offset {offset:.1} m"),
+            w * 0.5,
+            py + 106.0,
+            13.0,
+            Color::new(HUD_DIM.r, HUD_DIM.g, HUD_DIM.b, fade),
+        );
+    } else {
+        text_centered(
+            "off-runway touchdown",
+            w * 0.5,
+            py + 106.0,
+            13.0,
+            Color::new(HUD_AMBER.r, HUD_AMBER.g, HUD_AMBER.b, fade),
+        );
     }
 }
 
@@ -410,6 +553,8 @@ pub fn draw_help(kind: AircraftKind, keybinds: &Keybinds) {
                 both(Action::ThrottleUp, Action::ThrottleDown),
                 "throttle up / down",
             ),
+            (both(Action::TrimDown, Action::TrimUp), "pitch trim down / up"),
+            (keybinds.label(Action::Flaps), "flaps"),
             (keybinds.label(Action::Brake), "wheel brakes"),
             ("C".into(), "camera mode"),
             ("M".into(), "mute audio"),

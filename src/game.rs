@@ -119,6 +119,40 @@ pub struct Player {
     pub crash_reason: String,
     pub prop_angle: f32,
     pub rotor_angle: f32,
+    /// Pitch trim, -1..=1.
+    pub trim: f32,
+    /// Flap setting, 0..=1 (fixed wing only).
+    pub flaps: f32,
+    /// Seconds spent flying since the last spawn.
+    pub flight_time: f32,
+    /// Highest altitude reached since the last spawn, meters.
+    pub max_altitude: f32,
+    /// Touchdown report, shown briefly after a landing.
+    pub landing: Option<LandingReport>,
+    pub landing_age: f32,
+}
+
+/// Summary of the last touchdown, shown as an on-screen debrief.
+#[derive(Clone, Debug)]
+pub struct LandingReport {
+    pub sink_mps: f32,
+    pub bank_deg: f32,
+    /// Lateral offset from the runway centreline, if the touchdown was on a runway.
+    pub centerline_m: Option<f32>,
+    pub speed_kt: f32,
+    pub grade: &'static str,
+}
+
+impl LandingReport {
+    /// 0 = hard, 3 = butter.
+    pub fn rating(&self) -> u8 {
+        match self.grade {
+            "BUTTER" => 3,
+            "SMOOTH" => 2,
+            "FIRM" => 1,
+            _ => 0,
+        }
+    }
 }
 
 pub struct Game {
@@ -163,6 +197,12 @@ impl Game {
                 crash_reason: String::new(),
                 prop_angle: 0.0,
                 rotor_angle: 0.0,
+                trim: 0.0,
+                flaps: 0.0,
+                flight_time: 0.0,
+                max_altitude: 0.0,
+                landing: None,
+                landing_age: 0.0,
             },
             mode: Mode::Menu,
             camera: CameraRig::new(CameraMode::Orbit, args.aircraft.spec(), &Body::new(
@@ -246,6 +286,12 @@ impl Game {
             crash_reason: String::new(),
             prop_angle: 0.0,
             rotor_angle: 0.0,
+            trim: 0.0,
+            flaps: 0.0,
+            flight_time: 0.0,
+            max_altitude: pos.y,
+            landing: None,
+            landing_age: 0.0,
         };
         self.accumulator = 0.0;
     }
@@ -264,6 +310,13 @@ impl Game {
             Mode::Flying => {
                 self.handle_flight_input(dt);
                 if self.mode == Mode::Flying {
+                    self.player.flight_time += dt;
+                    if self.player.landing.is_some() {
+                        self.player.landing_age += dt;
+                        if self.player.landing_age > 5.0 {
+                            self.player.landing = None;
+                        }
+                    }
                     self.accumulator += dt.min(0.1);
                     let mut n = 0;
                     while self.accumulator >= FIXED_DT && n < 12 {
@@ -311,11 +364,12 @@ impl Game {
 
     fn update_stall(&mut self) {
         let spec = self.player.kind.spec();
+        let alpha = self.player.body.alpha_rel(self.player.controls.wind);
         self.player.stalled = match &spec.dynamics {
             Dynamics::FixedWing(fw) => {
                 !self.player.on_ground
                     && self.player.body.speed() > 5.0
-                    && self.player.body.alpha() > fw.alpha_stall * 0.92
+                    && alpha > fw.alpha_stall * 0.92
             }
             Dynamics::Helicopter(_) => false,
         };
@@ -379,6 +433,30 @@ impl Game {
 
         self.player.on_ground = contact.on_ground;
         self.player.body = body;
+        self.player.max_altitude = self.player.max_altitude.max(self.player.body.pos.y);
+
+        if contact.just_touched && contact.impact_speed > 0.05 {
+            let on_runway = self.world.is_on_runway(x, z);
+            let bank_deg = self.player.body.bank().abs().to_degrees();
+            let sink = contact.impact_speed;
+            let grade = if sink < 0.8 && bank_deg < 5.0 {
+                "BUTTER"
+            } else if sink < 1.5 && bank_deg < 10.0 {
+                "SMOOTH"
+            } else if sink < 2.5 {
+                "FIRM"
+            } else {
+                "HARD"
+            };
+            self.player.landing = Some(LandingReport {
+                sink_mps: sink,
+                bank_deg,
+                centerline_m: on_runway.then(|| x.abs()),
+                speed_kt: self.player.body.speed_kt(),
+                grade,
+            });
+            self.player.landing_age = 0.0;
+        }
     }
 
     // ---------------------------------------------------------------- input
@@ -510,14 +588,40 @@ impl Game {
         target.throttle = self.player.throttle;
         target.brake = self.keybinds.down(Action::Brake);
 
-        let rate = if self.player.kind.spec().dynamics.is_helicopter() {
-            2.5
-        } else {
-            3.5
-        };
+        // Trim and flaps are persistent settings, not spring-loaded axes.
+        if self.keybinds.down(Action::TrimUp) {
+            self.player.trim = (self.player.trim + 0.6 * dt).min(1.0);
+        }
+        if self.keybinds.down(Action::TrimDown) {
+            self.player.trim = (self.player.trim - 0.6 * dt).max(-1.0);
+        }
+        let heli = self.player.kind.spec().dynamics.is_helicopter();
+        if !heli && self.keybinds.pressed(Action::Flaps) {
+            self.player.flaps = if self.player.flaps < 0.25 {
+                0.5
+            } else if self.player.flaps < 0.75 {
+                1.0
+            } else {
+                0.0
+            };
+        }
+
+        let rate = if heli { 2.5 } else { 3.5 };
         self.player
             .controls
             .approach(&target, rate, 1000.0, dt);
+        self.player.controls.trim = self.player.trim * 0.6;
+        self.player.controls.flaps = self.player.flaps;
+        self.player.controls.wind = self.wind_vector();
+    }
+
+    /// Light, slowly shifting wind with a gentle gust component.
+    fn wind_vector(&self) -> Vec3 {
+        let t = self.time;
+        let angle = 2.4 + 0.5 * (t * 0.02).sin();
+        let gust = 1.0 + 0.6 * (t * 0.9).sin() * (t * 0.37 + 1.1).sin();
+        let speed = (2.2 * gust).max(0.0);
+        vec3(angle.cos() * speed, 0.0, angle.sin() * speed)
     }
 
     fn handle_pause_input(&mut self) {
@@ -649,6 +753,12 @@ impl Game {
             throttle: self.player.throttle,
             stalled: self.player.stalled,
             on_ground: self.player.on_ground,
+            trim: self.player.trim,
+            flaps: self.player.flaps,
+            flight_time: self.player.flight_time,
+            max_altitude: self.player.max_altitude,
+            landing: self.player.landing.as_ref(),
+            landing_age: self.player.landing_age,
             camera: if self.mode == Mode::Menu {
                 CameraMode::Orbit
             } else {
@@ -826,6 +936,9 @@ mod tests {
         }
         assert_eq!(game.mode, Mode::Flying);
         assert!(game.player.on_ground, "did not touch down");
+        let report = game.player.landing.as_ref().expect("touchdown report");
+        assert!(report.sink_mps > 0.0);
+        assert!(report.centerline_m.is_some(), "landed on the runway");
     }
 
     #[test]
